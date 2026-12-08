@@ -55,13 +55,6 @@ struct ContentView: View {
                 warning("Playing through the speakers will feed back into the mic. Use headphones.")
             }
 
-            Picker("Delay", selection: $cleaner.delay) {
-                ForEach(LiveCleaner.Delay.allCases) { delay in
-                    Text(delay.label).tag(delay)
-                }
-            }
-            .help("Shorter delay keeps voices in sync with lips but can add small gaps. Bluetooth headphones add their own delay on top.")
-
             Button("Refresh devices") { cleaner.refreshDevices() }
                 .buttonStyle(.link)
         }

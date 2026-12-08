@@ -7,11 +7,13 @@ import EfficientNoiseReduction
 ///
 /// Based on the package's own `noise-reduction live` command, which Rahul tested on this Mac:
 /// adds device selection, conversion to 48 kHz (Bluetooth headphones force 44.1 kHz),
-/// an instant on/off for comparison, a volume boost and a delay setting.
+/// an instant on/off for comparison, a volume boost and an automatic delay step-up.
 final class LiveCleaner: ObservableObject {
-    enum Delay: String, CaseIterable, Identifiable {
+    /// Chunk sizes tried in order: start with the lowest delay, step up only if the sound breaks up.
+    enum Delay: Int, CaseIterable, Comparable {
         case fast, balanced, smooth
-        var id: String { rawValue }
+        static func < (a: Delay, b: Delay) -> Bool { a.rawValue < b.rawValue }
+        var next: Delay? { Delay(rawValue: rawValue + 1) }
 
         /// DeepFilterNet3 network frames (10 ms each) per call. Bigger chunks use the CPU more
         /// efficiently and leave fewer gaps, but delay the sound.
@@ -20,14 +22,6 @@ final class LiveCleaner: ObservableObject {
             case .fast: return 1
             case .balanced: return 10
             case .smooth: return 47 // the 0.5 s setting tested on 2026-12-08
-            }
-        }
-
-        var label: String {
-            switch self {
-            case .fast: return "Fast (about 0.07 s)"
-            case .balanced: return "Balanced (about 0.16 s)"
-            case .smooth: return "Smooth (about 0.5 s)"
             }
         }
     }
@@ -43,14 +37,18 @@ final class LiveCleaner: ObservableObject {
     @Published private(set) var outputs: [AudioDevice] = []
     @Published var inputID: AudioDeviceID? { didSet { restartIfRunning(oldValue != inputID) } }
     @Published var outputID: AudioDeviceID? { didSet { restartIfRunning(oldValue != outputID) } }
-    @Published var delay: Delay = .smooth { didSet { restartIfRunning(oldValue != delay) } }
     @Published var cleanupOn = true { didSet { controls.cleanupOn = cleanupOn } }
     @Published var boostDB: Double = 0 { didSet { controls.gain = Float(pow(10, boostDB / 20)) } }
     @Published private(set) var status = "Stopped"
     @Published var errorMessage: String?
 
     private let controls = Controls()
+    private var capture: MicCapture?
     private var engine: AVAudioEngine?
+    /// Current chunk size; only ever steps up, and stays there for the rest of the session.
+    private var delay: Delay = .fast
+    /// Underrun counts from the last few status ticks (one per second), oldest first.
+    private var underrunHistory: [Int] = []
     private var enhancer: RealtimeEnhancer?
     private var model: DeepFilterNet3?
     private var statusTimer: Timer?
@@ -110,6 +108,8 @@ final class LiveCleaner: ObservableObject {
     func stop() {
         statusTimer?.invalidate()
         statusTimer = nil
+        capture?.stop()
+        capture = nil
         engine?.stop()
         engine = nil
         enhancer?.stop()
@@ -141,16 +141,19 @@ final class LiveCleaner: ObservableObject {
         }
         guard let model else { return }
 
-        let engine = AVAudioEngine()
-        if let inputID { try Self.setDevice(inputID, on: engine.inputNode) }
-        if let outputID { try Self.setDevice(outputID, on: engine.outputNode) }
-
-        let inputFormat = engine.inputNode.outputFormat(forBus: 0)
-        guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
+        // macOS gives one AVAudioEngine a single I/O unit for both directions, so a separate mic and
+        // headphones can't be set on it (error -10851). Capture with our own input-only unit instead,
+        // and play through an AVAudioEngine that only has an output device.
+        guard let inputID = inputID ?? AudioDevices.defaultDevice(input: true) else {
             throw NSError(domain: "HearingAid", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "The selected microphone is not available.",
+                NSLocalizedDescriptionKey: "No microphone found.",
             ])
         }
+        let capture = try MicCapture(deviceID: inputID)
+        let engine = AVAudioEngine()
+        if let outputID { try Self.setDevice(outputID, on: engine.outputNode) }
+
+        let inputFormat = capture.format
         guard let monoInput = AVAudioFormat(standardFormatWithSampleRate: inputFormat.sampleRate, channels: 1),
               let modelFormat = AVAudioFormat(standardFormatWithSampleRate: Self.modelRate, channels: 1),
               let converter = AVAudioConverter(from: monoInput, to: modelFormat) else {
@@ -165,8 +168,6 @@ final class LiveCleaner: ObservableObject {
 
         // Capture side: mix to mono, convert to 48 kHz, feed both the enhancer and the bypass path.
         // The tap runs on an AVAudioEngine worker thread, not the real-time thread, so converting here is fine.
-        let channels = Int(inputFormat.channelCount)
-        let tapFrames = AVAudioFrameCount(inputFormat.sampleRate / 100)
         let maxIn: AVAudioFrameCount = 1 << 15
         guard let monoBuffer = AVAudioPCMBuffer(pcmFormat: monoInput, frameCapacity: maxIn),
               let convertedBuffer = AVAudioPCMBuffer(
@@ -177,14 +178,10 @@ final class LiveCleaner: ObservableObject {
             ])
         }
 
-        engine.inputNode.installTap(onBus: 0, bufferSize: tapFrames, format: inputFormat) { buffer, _ in
+        capture.onAudio = { buffer in
             guard let source = buffer.floatChannelData, let mono = monoBuffer.floatChannelData?[0] else { return }
             let n = min(Int(buffer.frameLength), Int(maxIn))
-            for i in 0..<n {
-                var sum: Float = 0
-                for c in 0..<channels { sum += source[c][i] }
-                mono[i] = sum / Float(channels)
-            }
+            memcpy(mono, source[0], n * MemoryLayout<Float>.size)
             monoBuffer.frameLength = AVAudioFrameCount(n)
 
             convertedBuffer.frameLength = 0
@@ -228,8 +225,16 @@ final class LiveCleaner: ObservableObject {
 
         engine.prepare()
         try engine.start()
+        do {
+            try capture.start()
+        } catch {
+            engine.stop()
+            throw error
+        }
+        self.capture = capture
         self.engine = engine
         self.enhancer = enhancer
+        underrunHistory = []
     }
 
     private static func setDevice(_ id: AudioDeviceID, on node: AVAudioIONode) throws {
@@ -249,9 +254,127 @@ final class LiveCleaner: ObservableObject {
         statusTimer?.invalidate()
         statusTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             guard let self, let enhancer = self.enhancer else { return }
+            let underruns = enhancer.underruns
+            self.underrunHistory.append(underruns)
+            // Sound breaking up (more than 3 gaps in 5 s)? Step up to a bigger chunk, for the session.
+            if self.underrunHistory.count > 6 { self.underrunHistory.removeFirst() }
+            if self.underrunHistory.count == 6, underruns - self.underrunHistory[0] > 3, let next = self.delay.next {
+                self.delay = next
+                self.stop()
+                self.startEngine()
+                return
+            }
             let ms = Int((enhancer.latencySeconds * 1_000).rounded())
-            self.status = "Listening · cleanup delay \(ms) ms · gaps \(enhancer.underruns)"
+            self.status = "Listening · delay \(ms) ms · gaps \(underruns)"
         }
         statusTimer?.fire()
+    }
+}
+
+/// Microphone capture from one chosen device, using an input-only Core Audio I/O unit.
+/// Delivers mono float buffers at the device's own sample rate on the audio thread.
+final class MicCapture {
+    let format: AVAudioFormat
+    var onAudio: ((AVAudioPCMBuffer) -> Void)?
+
+    private var unit: AudioUnit
+    private let buffer: AVAudioPCMBuffer
+
+    init(deviceID: AudioDeviceID) throws {
+        func check(_ status: OSStatus, _ what: String) throws {
+            guard status == noErr else {
+                throw NSError(domain: NSOSStatusErrorDomain, code: Int(status), userInfo: [
+                    NSLocalizedDescriptionKey: "Could not open the microphone (\(what), error \(status)).",
+                ])
+            }
+        }
+        var description = AudioComponentDescription(
+            componentType: kAudioUnitType_Output, componentSubType: kAudioUnitSubType_HALOutput,
+            componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0)
+        guard let component = AudioComponentFindNext(nil, &description) else {
+            throw NSError(domain: "HearingAid", code: 4, userInfo: [
+                NSLocalizedDescriptionKey: "Could not open the microphone (no audio unit).",
+            ])
+        }
+        var newUnit: AudioUnit?
+        try check(AudioComponentInstanceNew(component, &newUnit), "create")
+        guard let unit = newUnit else { throw CocoaError(.featureUnsupported) }
+        self.unit = unit
+
+        let u32 = UInt32(MemoryLayout<UInt32>.size)
+        var on: UInt32 = 1
+        var off: UInt32 = 0
+        try check(AudioUnitSetProperty(unit, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Input, 1, &on, u32), "enable input")
+        try check(AudioUnitSetProperty(unit, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Output, 0, &off, u32), "disable output")
+        var device = deviceID
+        try check(AudioUnitSetProperty(
+            unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
+            &device, UInt32(MemoryLayout<AudioDeviceID>.size)), "select device")
+
+        // Hardware side of the input bus gives the device's sample rate; ask for mono float at that rate.
+        var hardware = AudioStreamBasicDescription()
+        var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+        try check(AudioUnitGetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 1, &hardware, &size), "read format")
+        guard hardware.mSampleRate > 0,
+              let format = AVAudioFormat(standardFormatWithSampleRate: hardware.mSampleRate, channels: 1) else {
+            throw NSError(domain: "HearingAid", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "The selected microphone is not available.",
+            ])
+        }
+        self.format = format
+        var client = format.streamDescription.pointee
+        try check(AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1, &client, size), "set format")
+
+        var maxFrames: UInt32 = 4096
+        AudioUnitSetProperty(unit, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, &maxFrames, u32)
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: maxFrames) else {
+            throw CocoaError(.featureUnsupported)
+        }
+        self.buffer = buffer
+
+        var callback = AURenderCallbackStruct(
+            inputProc: { refCon, flags, timeStamp, bus, frames, _ in
+                Unmanaged<MicCapture>.fromOpaque(refCon).takeUnretainedValue()
+                    .render(flags, timeStamp, bus, frames)
+            },
+            inputProcRefCon: Unmanaged.passUnretained(self).toOpaque())
+        try check(AudioUnitSetProperty(
+            unit, kAudioOutputUnitProperty_SetInputCallback, kAudioUnitScope_Global, 0,
+            &callback, UInt32(MemoryLayout<AURenderCallbackStruct>.size)), "set callback")
+        try check(AudioUnitInitialize(unit), "initialize")
+    }
+
+    deinit {
+        AudioOutputUnitStop(unit)
+        AudioUnitUninitialize(unit)
+        AudioComponentInstanceDispose(unit)
+    }
+
+    func start() throws {
+        let status = AudioOutputUnitStart(unit)
+        guard status == noErr else {
+            throw NSError(domain: NSOSStatusErrorDomain, code: Int(status), userInfo: [
+                NSLocalizedDescriptionKey: "Could not start the microphone (error \(status)).",
+            ])
+        }
+    }
+
+    func stop() {
+        AudioOutputUnitStop(unit)
+    }
+
+    private func render(
+        _ flags: UnsafeMutablePointer<AudioUnitRenderActionFlags>, _ timeStamp: UnsafePointer<AudioTimeStamp>,
+        _ bus: UInt32, _ frames: UInt32
+    ) -> OSStatus {
+        let n = min(frames, buffer.frameCapacity)
+        // Set the length first: AVAudioPCMBuffer sizes its buffer list from frameLength.
+        buffer.frameLength = n
+        let list = buffer.mutableAudioBufferList
+        list.pointee.mBuffers.mDataByteSize = n * UInt32(MemoryLayout<Float>.size)
+        let status = AudioUnitRender(unit, flags, timeStamp, bus, n, list)
+        guard status == noErr else { return status }
+        onAudio?(buffer)
+        return noErr
     }
 }
