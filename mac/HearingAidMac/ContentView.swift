@@ -5,34 +5,37 @@ struct ContentView: View {
     @StateObject private var cleaner = LiveCleaner()
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
+        HStack(spacing: 0) {
+            // Left: the dial.
+            VStack(spacing: 4) {
+                ListenDial(
+                    isRunning: cleaner.isRunning,
+                    room: cleaner.inputLevel,
+                    voice: cleaner.voiceHistory,
+                    action: toggle)
+                    .frame(width: 280, height: 280)
+                Text(meta)
+                    .font(Theme.mono(11))
+                    .foregroundStyle(Theme.faint)
+                    .frame(height: 14)
+            }
+            .frame(width: 320)
 
-            ListenDial(
-                isRunning: cleaner.isRunning,
-                room: cleaner.inputLevel,
-                voice: cleaner.voiceHistory,
-                action: toggle)
-                .frame(width: 280, height: 280)
-                .padding(.top, 20)
+            Rectangle().fill(Theme.border).frame(width: 1)
 
-            Text(meta)
-                .font(Theme.mono(11))
-                .foregroundStyle(Theme.faint)
-                .frame(height: 14)
-                .padding(.top, 4)
-
-            Segmented(cleanupOn: $cleaner.cleanupOn)
-                .padding(.top, 24)
-
-            BoostRow(boostDB: $cleaner.boostDB)
-                .padding(.top, 20)
-
-            DeviceCard(cleaner: cleaner)
-                .padding(.top, 20)
+            // Right: controls.
+            VStack(alignment: .leading, spacing: 20) {
+                header
+                Segmented(cleanupOn: $cleaner.cleanupOn)
+                BoostRow(boostDB: $cleaner.boostDB)
+                Spacer(minLength: 0)
+                DeviceCard(cleaner: cleaner)
+            }
+            .padding(.leading, 28)
+            .frame(width: 300)
         }
         .padding(24)
-        .frame(width: 360)
+        .frame(height: 360)
         .background(Theme.canvas.ignoresSafeArea())
         .foregroundStyle(Theme.ink)
         .alert("Something went wrong", isPresented: Binding(
@@ -46,12 +49,9 @@ struct ContentView: View {
     }
 
     private var header: some View {
-        HStack {
-            Text("Hearing")
-                .font(Theme.sans(13, .semibold))
-            Spacer()
-        }
-        .padding(.top, 12)
+        Text("Hearing")
+            .font(Theme.sans(13, .semibold))
+            .padding(.top, 12)
     }
 
     /// One quiet line under the dial; empty when idle.
