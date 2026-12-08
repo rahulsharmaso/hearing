@@ -7,46 +7,34 @@ struct ContentView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-                .padding(.top, 34)
 
             ListenDial(
                 isRunning: cleaner.isRunning,
                 room: cleaner.inputLevel,
                 voice: cleaner.voiceHistory,
                 action: toggle)
-                .frame(width: 320, height: 320)
-                .padding(.top, 8)
+                .frame(width: 280, height: 280)
+                .padding(.top, 20)
 
-            ModeSwitch(cleanupOn: $cleaner.cleanupOn)
+            Text(meta)
+                .font(Theme.mono(11))
+                .foregroundStyle(Theme.faint)
+                .frame(height: 14)
                 .padding(.top, 4)
 
-            BoostSlider(boostDB: $cleaner.boostDB)
-                .padding(.top, 22)
-                .padding(.horizontal, 28)
+            Segmented(cleanupOn: $cleaner.cleanupOn)
+                .padding(.top, 24)
 
-            VStack(spacing: 8) {
-                DeviceChip(
-                    title: "Input", icon: "mic.fill",
-                    devices: cleaner.inputs, selection: $cleaner.inputID)
-                DeviceChip(
-                    title: "Output", icon: "headphones",
-                    devices: cleaner.outputs, selection: $cleaner.outputID)
-                if cleaner.selectedInputIsBluetooth {
-                    Hint("Bluetooth mics are call quality. Choose the MacBook microphone for input.")
-                }
-                if cleaner.selectedOutputIsSpeakers {
-                    Hint("Speakers will feed back into the mic. Choose headphones for output.")
-                }
-            }
-            .padding(.top, 24)
-            .padding(.horizontal, 20)
+            BoostRow(boostDB: $cleaner.boostDB)
+                .padding(.top, 20)
 
-            footer
-                .padding(.horizontal, 24)
-                .padding(.vertical, 16)
+            DeviceCard(cleaner: cleaner)
+                .padding(.top, 20)
         }
-        .frame(width: 400)
-        .background(Theme.background.ignoresSafeArea())
+        .padding(24)
+        .frame(width: 360)
+        .background(Theme.canvas.ignoresSafeArea())
+        .foregroundStyle(Theme.ink)
         .alert("Something went wrong", isPresented: Binding(
             get: { cleaner.errorMessage != nil },
             set: { if !$0 { cleaner.errorMessage = nil } }
@@ -58,41 +46,27 @@ struct ContentView: View {
     }
 
     private var header: some View {
-        VStack(spacing: 4) {
-            Text("Hearing Aid")
-                .font(Theme.rounded(20, .semibold))
-            Text(cleaner.isRunning ? "Hearing voices, not noise" : "Clear speech in noisy rooms")
-                .font(Theme.rounded(12))
-                .foregroundStyle(.secondary)
-                .animation(.easeInOut, value: cleaner.isRunning)
-        }
-    }
-
-    private var footer: some View {
-        HStack(spacing: 8) {
-            Circle()
-                .fill(cleaner.isRunning ? Theme.accent : Color.white.opacity(0.25))
-                .frame(width: 6, height: 6)
-            Text(footerText)
-                .font(Theme.rounded(11))
-                .foregroundStyle(.secondary)
+        HStack {
+            Text("Hearing")
+                .font(Theme.sans(13, .semibold))
             Spacer()
-            Button {
-                cleaner.refreshDevices()
-            } label: {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(cleaner.isRunning ? Theme.ink : Theme.faint)
+                    .frame(width: 6, height: 6)
+                Text(cleaner.isRunning ? "Live" : "Idle")
+                    .font(Theme.mono(11))
+                    .foregroundStyle(Theme.muted)
             }
-            .buttonStyle(.plain)
-            .help("Refresh input and output devices")
         }
+        .padding(.top, 12)
     }
 
-    private var footerText: String {
-        guard cleaner.isRunning else { return "Ready · press Space to start" }
-        if let ms = cleaner.delayMs { return "Listening · \(ms) ms delay" }
-        return "Listening"
+    /// One quiet line under the dial; empty when idle.
+    private var meta: String {
+        guard cleaner.isRunning else { return "" }
+        if let ms = cleaner.delayMs { return "\(ms) ms" }
+        return ""
     }
 
     private func toggle() {
@@ -106,8 +80,7 @@ struct ContentView: View {
 
 // MARK: - Dial
 
-/// The centrepiece: a round listen button ringed by live bars of the cleaned voice,
-/// with a soft halo that swells with the room's noise.
+/// A round Start/Stop button ringed by fine bars that follow the cleaned voice.
 private struct ListenDial: View {
     let isRunning: Bool
     let room: Float
@@ -118,216 +91,204 @@ private struct ListenDial: View {
         ZStack {
             Canvas { context, size in
                 let center = CGPoint(x: size.width / 2, y: size.height / 2)
-                let radius = min(size.width, size.height) / 2 * 0.52
-
-                // Room halo: grows with background noise.
-                let halo = radius + 10 + CGFloat(room) * 46
-                context.fill(
-                    Path(ellipseIn: CGRect(x: center.x - halo, y: center.y - halo, width: halo * 2, height: halo * 2)),
-                    with: .radialGradient(
-                        Gradient(colors: [Color.white.opacity(isRunning ? 0.07 : 0.03), .clear]),
-                        center: center, startRadius: radius, endRadius: halo))
-
-                // Voice bars: the cleaned output over the last couple of seconds, newest at the top.
+                let radius: CGFloat = 70
                 let count = voice.count
                 for i in 0..<count {
                     let level = CGFloat(voice[count - 1 - i])
                     let angle = Double(i) / Double(count) * 2 * .pi - .pi / 2
-                    let inner = radius + 14
-                    let length = 3 + level * radius * 0.5
+                    let inner = radius + 16
+                    let length = 2 + level * 44
                     var bar = Path()
                     bar.move(to: CGPoint(x: center.x + cos(angle) * inner, y: center.y + sin(angle) * inner))
                     bar.addLine(to: CGPoint(
                         x: center.x + cos(angle) * (inner + length), y: center.y + sin(angle) * (inner + length)))
-                    let opacity = isRunning ? 0.25 + 0.75 * Double(level) : 0.12
+                    let opacity = isRunning ? 0.18 + 0.82 * Double(level) : 0.12
                     context.stroke(
-                        bar, with: .color(Theme.accent.opacity(opacity)),
-                        style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        bar, with: .color(Theme.ink.opacity(opacity)),
+                        style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
                 }
             }
 
             Button(action: action) {
                 ZStack {
                     Circle()
-                        .fill(isRunning
-                              ? AnyShapeStyle(LinearGradient(
-                                  colors: [Theme.accent, Theme.accentDeep],
-                                  startPoint: .topLeading, endPoint: .bottomTrailing))
-                              : AnyShapeStyle(Theme.surface))
-                        .shadow(color: isRunning ? Theme.accent.opacity(0.45) : .clear, radius: 30)
+                        .fill(isRunning ? Theme.ink : Theme.surface)
                     Circle()
-                        .strokeBorder(Theme.hairline, lineWidth: 1)
-                    VStack(spacing: 8) {
-                        Image(systemName: isRunning ? "ear.fill" : "ear")
-                            .font(.system(size: 40, weight: .light))
-                        Text(isRunning ? "Listening" : "Tap to listen")
-                            .font(Theme.rounded(12, .medium))
-                    }
-                    .foregroundStyle(isRunning ? Color.black.opacity(0.75) : Color.white.opacity(0.9))
+                        .strokeBorder(isRunning ? Color.clear : Theme.border, lineWidth: 1)
+                    Text(isRunning ? "Stop" : "Start")
+                        .font(Theme.sans(14, .medium))
+                        .foregroundStyle(isRunning ? Color.black : Theme.ink)
                 }
-                .frame(width: 150, height: 150)
+                .frame(width: 140, height: 140)
                 .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .keyboardShortcut(.space, modifiers: [])
-            .scaleEffect(isRunning ? 1 + CGFloat(room) * 0.04 : 1)
-            .animation(.spring(response: 0.4, dampingFraction: 0.7), value: isRunning)
+            .scaleEffect(isRunning ? 1 + CGFloat(room) * 0.03 : 1)
+            .animation(.easeOut(duration: 0.2), value: isRunning)
         }
     }
 }
 
 // MARK: - Controls
 
-/// Clean vs Raw, so the difference is one click away.
-private struct ModeSwitch: View {
+private struct Segmented: View {
     @Binding var cleanupOn: Bool
-    @Namespace private var selection
+    @Namespace private var pill
 
     var body: some View {
-        HStack(spacing: 0) {
-            option("Clean", on: true)
-            option("Raw", on: false)
+        HStack(spacing: 2) {
+            segment("Clean", value: true)
+            segment("Raw", value: false)
         }
-        .padding(3)
-        .background(Capsule().fill(Theme.surface))
-        .overlay(Capsule().strokeBorder(Theme.hairline, lineWidth: 1))
+        .padding(2)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.surface))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
     }
 
-    private func option(_ title: String, on value: Bool) -> some View {
+    private func segment(_ title: String, value: Bool) -> some View {
         let selected = cleanupOn == value
         return Button {
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { cleanupOn = value }
+            withAnimation(.easeOut(duration: 0.15)) { cleanupOn = value }
         } label: {
             Text(title)
-                .font(Theme.rounded(12, .semibold))
-                .foregroundStyle(selected ? Color.black.opacity(0.8) : Color.secondary)
-                .frame(width: 72, height: 26)
+                .font(Theme.sans(12, .medium))
+                .foregroundStyle(selected ? Theme.ink : Theme.muted)
+                .frame(maxWidth: .infinity)
+                .frame(height: 28)
                 .background {
                     if selected {
-                        Capsule()
-                            .fill(value ? Theme.accent : Color.white.opacity(0.75))
-                            .matchedGeometryEffect(id: "pill", in: selection)
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Theme.raised)
+                            .matchedGeometryEffect(id: "pill", in: pill)
                     }
                 }
-                .contentShape(Capsule())
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
 }
 
-private struct BoostSlider: View {
+private struct BoostRow: View {
     @Binding var boostDB: Double
 
     var body: some View {
-        VStack(spacing: 6) {
-            HStack {
-                Text("BOOST")
-                    .font(Theme.rounded(9, .semibold))
-                    .tracking(1.4)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text(boostDB == 0 ? "Off" : "+\(Int(boostDB)) dB")
-                    .font(Theme.rounded(11, .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-            }
-            HStack(spacing: 10) {
-                Image(systemName: "speaker.fill")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                Slider(value: $boostDB, in: 0...18, step: 1)
-                    .tint(Theme.accent)
-                    .controlSize(.small)
-                Image(systemName: "speaker.wave.3.fill")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-            }
+        HStack(spacing: 12) {
+            Text("Boost")
+                .font(Theme.sans(12))
+                .foregroundStyle(Theme.muted)
+            Slider(value: $boostDB, in: 0...18, step: 1)
+                .controlSize(.mini)
+                .tint(Theme.ink)
+            Text(boostDB == 0 ? "0 dB" : "+\(Int(boostDB)) dB")
+                .font(Theme.mono(11))
+                .foregroundStyle(Theme.muted)
+                .frame(width: 44, alignment: .trailing)
         }
     }
 }
 
-/// A quiet card that shows the chosen device and opens a list to change it.
-private struct DeviceChip: View {
+/// Input and output in one bordered card, a hairline between them.
+private struct DeviceCard: View {
+    @ObservedObject var cleaner: LiveCleaner
+
+    var body: some View {
+        VStack(spacing: 0) {
+            DeviceRow(
+                title: "Input",
+                devices: cleaner.inputs,
+                selection: $cleaner.inputID,
+                issue: cleaner.selectedInputIsBluetooth
+                    ? "Bluetooth mics are call quality. Use the MacBook microphone." : nil,
+                refresh: cleaner.refreshDevices)
+            Rectangle().fill(Theme.border).frame(height: 1)
+            DeviceRow(
+                title: "Output",
+                devices: cleaner.outputs,
+                selection: $cleaner.outputID,
+                issue: cleaner.selectedOutputIsSpeakers
+                    ? "Speakers feed back into the mic. Use headphones." : nil,
+                refresh: cleaner.refreshDevices)
+        }
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.surface))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
+    }
+}
+
+private struct DeviceRow: View {
     let title: String
-    let icon: String
     let devices: [AudioDevice]
     @Binding var selection: AudioDeviceID?
-    @State private var showingList = false
+    /// Shown only as a small amber dot with a tooltip, never as body text.
+    let issue: String?
+    let refresh: () -> Void
+    @State private var open = false
 
-    private var currentName: String {
+    private var name: String {
         devices.first(where: { $0.id == selection })?.name ?? "None"
     }
 
     var body: some View {
         Button {
-            showingList.toggle()
+            refresh()
+            open.toggle()
         } label: {
-            HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Theme.accent)
-                    .frame(width: 20)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title.uppercased())
-                        .font(Theme.rounded(9, .semibold))
-                        .tracking(1.4)
-                        .foregroundStyle(.secondary)
-                    Text(currentName)
-                        .font(Theme.rounded(13, .medium))
-                        .lineLimit(1)
+            HStack(spacing: 8) {
+                Text(title)
+                    .font(Theme.sans(12))
+                    .foregroundStyle(Theme.muted)
+                Spacer(minLength: 12)
+                if issue != nil {
+                    Circle().fill(Theme.warning).frame(width: 6, height: 6)
                 }
-                Spacer(minLength: 0)
+                Text(name)
+                    .font(Theme.sans(12, .medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
                 Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(Theme.faint)
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.surface))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 1))
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .frame(height: 40)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .popover(isPresented: $showingList, arrowEdge: .bottom) {
-            VStack(alignment: .leading, spacing: 2) {
+        .help(issue ?? "")
+        .popover(isPresented: $open, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 0) {
                 ForEach(devices) { device in
                     Button {
                         selection = device.id
-                        showingList = false
+                        open = false
                     } label: {
                         HStack {
                             Text(device.name)
-                                .font(Theme.rounded(13))
+                                .font(Theme.sans(12))
                             Spacer()
                             if device.id == selection {
                                 Image(systemName: "checkmark")
-                                    .foregroundStyle(Theme.accent)
+                                    .font(.system(size: 10, weight: .semibold))
                             }
                         }
                         .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
+                        .frame(height: 28)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
+                if let issue {
+                    Text(issue)
+                        .font(Theme.sans(11))
+                        .foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 10)
+                        .padding(.top, 6)
+                }
             }
-            .padding(8)
-            .frame(width: 280)
+            .padding(6)
+            .frame(width: 260)
         }
-    }
-}
-
-private struct Hint: View {
-    let text: String
-    init(_ text: String) { self.text = text }
-
-    var body: some View {
-        Label(text, systemImage: "exclamationmark.triangle.fill")
-            .font(Theme.rounded(11))
-            .foregroundStyle(.orange)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 4)
     }
 }
 
