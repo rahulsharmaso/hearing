@@ -1,3 +1,4 @@
+import CoreAudio
 import SwiftUI
 
 struct ContentView: View {
@@ -324,6 +325,7 @@ private struct Hint: View {
         Label(text, systemImage: "exclamationmark.triangle.fill")
             .font(Theme.rounded(11))
             .foregroundStyle(.orange)
+            .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 4)
     }
