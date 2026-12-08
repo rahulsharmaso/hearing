@@ -9,7 +9,6 @@ enum Theme {
     static let ink = Color(white: 0.93)
     static let muted = Color(white: 0.63)
     static let faint = Color(white: 0.40)
-    static let warning = Color(red: 0.96, green: 0.65, blue: 0.14)
 
     static func sans(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
         .system(size: size, weight: weight)

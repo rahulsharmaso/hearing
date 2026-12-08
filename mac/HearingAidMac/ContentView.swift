@@ -211,7 +211,7 @@ private struct DeviceRow: View {
     let title: String
     let devices: [AudioDevice]
     @Binding var selection: AudioDeviceID?
-    /// Shown only as a small amber dot with a tooltip, never as body text.
+    /// Shown only inside the device list, in grey.
     let issue: String?
     let refresh: () -> Void
     @State private var open = false
@@ -230,9 +230,6 @@ private struct DeviceRow: View {
                     .font(Theme.sans(12))
                     .foregroundStyle(Theme.muted)
                 Spacer(minLength: 12)
-                if issue != nil {
-                    Circle().fill(Theme.warning).frame(width: 6, height: 6)
-                }
                 Text(name)
                     .font(Theme.sans(12, .medium))
                     .lineLimit(1)
@@ -246,7 +243,6 @@ private struct DeviceRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(issue ?? "")
         .popover(isPresented: $open, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(devices) { device in
