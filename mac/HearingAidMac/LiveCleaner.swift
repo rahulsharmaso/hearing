@@ -32,6 +32,15 @@ final class LiveCleaner: ObservableObject {
         var gain: Float = 1
     }
 
+    /// Peak RMS levels written by the audio callbacks and drained by the UI at 30 Hz.
+    final class Meters {
+        var input: Float = 0
+        var output: Float = 0
+    }
+
+    /// Number of bars in the radial voice visual.
+    static let historyLength = 72
+
     @Published private(set) var isRunning = false
     @Published private(set) var inputs: [AudioDevice] = []
     @Published private(set) var outputs: [AudioDevice] = []
@@ -40,9 +49,17 @@ final class LiveCleaner: ObservableObject {
     @Published var cleanupOn = true { didSet { controls.cleanupOn = cleanupOn } }
     @Published var boostDB: Double = 0 { didSet { controls.gain = Float(pow(10, boostDB / 20)) } }
     @Published private(set) var status = "Stopped"
+    /// Room loudness at the input, 0...1.
+    @Published private(set) var inputLevel: Float = 0
+    /// Recent output (voice) levels, 0...1, oldest first.
+    @Published private(set) var voiceHistory = [Float](repeating: 0, count: LiveCleaner.historyLength)
+    /// Current cleanup delay in milliseconds while listening.
+    @Published private(set) var delayMs: Int?
     @Published var errorMessage: String?
 
     private let controls = Controls()
+    private let meters = Meters()
+    private var meterTimer: Timer?
     private var capture: MicCapture?
     private var engine: AVAudioEngine?
     /// Current chunk size; only ever steps up, and stays there for the rest of the session.
@@ -108,6 +125,11 @@ final class LiveCleaner: ObservableObject {
     func stop() {
         statusTimer?.invalidate()
         statusTimer = nil
+        meterTimer?.invalidate()
+        meterTimer = nil
+        inputLevel = 0
+        voiceHistory = [Float](repeating: 0, count: Self.historyLength)
+        delayMs = nil
         capture?.stop()
         capture = nil
         engine?.stop()
@@ -129,6 +151,7 @@ final class LiveCleaner: ObservableObject {
             try buildAndStart()
             isRunning = true
             startStatusTimer()
+            startMeterTimer()
         } catch {
             stop()
             errorMessage = error.localizedDescription
@@ -165,6 +188,7 @@ final class LiveCleaner: ObservableObject {
         let enhancer = RealtimeEnhancer(DeepFilterNet3Enhancer(model: model, chunkFrames: delay.chunkFrames))
         let bypass = RingBuffer(capacity: Int(Self.modelRate))
         let controls = self.controls
+        let meters = self.meters
 
         // Capture side: mix to mono, convert to 48 kHz, feed both the enhancer and the bypass path.
         // The tap runs on an AVAudioEngine worker thread, not the real-time thread, so converting here is fine.
@@ -183,6 +207,7 @@ final class LiveCleaner: ObservableObject {
             let n = min(Int(buffer.frameLength), Int(maxIn))
             memcpy(mono, source[0], n * MemoryLayout<Float>.size)
             monoBuffer.frameLength = AVAudioFrameCount(n)
+            meters.input = max(meters.input, LiveCleaner.rms(mono, n))
 
             convertedBuffer.frameLength = 0
             var supplied = false
@@ -218,6 +243,7 @@ final class LiveCleaner: ObservableObject {
             for i in 0..<n {
                 data[i] = max(-1, min(1, data[i] * gain))
             }
+            meters.output = max(meters.output, LiveCleaner.rms(data, n))
             return noErr
         }
         engine.attach(source)
@@ -265,9 +291,42 @@ final class LiveCleaner: ObservableObject {
                 return
             }
             let ms = Int((enhancer.latencySeconds * 1_000).rounded())
+            self.delayMs = ms
             self.status = "Listening · delay \(ms) ms · gaps \(underruns)"
         }
         statusTimer?.fire()
+    }
+}
+
+extension LiveCleaner {
+    static func rms(_ samples: UnsafePointer<Float>, _ count: Int) -> Float {
+        guard count > 0 else { return 0 }
+        var sum: Float = 0
+        for i in 0..<count { sum += samples[i] * samples[i] }
+        return (sum / Float(count)).squareRoot()
+    }
+
+    /// Maps an RMS level to 0...1 on a -60...-10 dBFS scale, which suits speech in a room.
+    static func displayLevel(_ rms: Float) -> Float {
+        let db = 20 * log10(max(rms, 1e-6))
+        return min(1, max(0, (db + 60) / 50))
+    }
+
+    fileprivate func startMeterTimer() {
+        meterTimer?.invalidate()
+        meterTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            let room = Self.displayLevel(self.meters.input)
+            let voice = Self.displayLevel(self.meters.output)
+            self.meters.input = 0
+            self.meters.output = 0
+            // Light smoothing so the visual breathes instead of flickering.
+            self.inputLevel = self.inputLevel * 0.6 + room * 0.4
+            var history = self.voiceHistory
+            history.removeFirst()
+            history.append(voice)
+            self.voiceHistory = history
+        }
     }
 }
 

@@ -23,9 +23,9 @@ Xcode downloads the package the first time you open the project (File > Packages
 
 1. Open `mac/HearingAidMac.xcodeproj` in Xcode and wait for the package to download.
 2. Choose **My Mac** as the run destination and press Run. Allow microphone access when asked.
-3. Pick **MacBook Air Microphone** as the microphone and your headphones as the output, then click **Start listening** (or press Space).
+3. Pick **MacBook Air Microphone** as Input and your headphones as Output, then click the round button (or press Space).
 
-The app picks its own mic and headphones, so you don't need to change System Settings. It converts the mic to 48 kHz, which Bluetooth headphones need. **Noise cleanup** switches between cleaned and raw sound for comparison. **Delay** trades smoothness for lip sync: Smooth (0.5 s) is the tested setting, and Fast (0.07 s) is the goal for conversation.
+The app picks its own mic and headphones, so you don't need to change System Settings. It converts the mic to 48 kHz, which Bluetooth headphones need. **Clean / Raw** switches between cleaned and raw sound for comparison. Delay is automatic: it starts at about 0.07 s and steps up only if the sound breaks up.
 
 ## Run it on your iPhone
 
