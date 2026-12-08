@@ -8,6 +8,7 @@ struct ContentView: View {
     @State private var lowCut = true
     @State private var noiseReduction = false
     @State private var speechCleanup = true
+    @State private var bluetoothMic = false
 
     var body: some View {
         NavigationStack {
@@ -38,6 +39,14 @@ struct ContentView: View {
                     Text(audio.routeDescription)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                }
+
+                Section {
+                    Toggle("Use the headphones' own mic", isOn: $bluetoothMic)
+                } header: {
+                    Text("Bluetooth headphones")
+                } footer: {
+                    Text("Off (recommended): sound plays through the headphones in full quality and the iPhone mic listens, so put the phone near the person talking. On: the headphones' mic is used instead, but iOS switches them to call quality and AI speech cleanup cannot run. Bluetooth adds about 150 to 250 ms of delay either way.")
                 }
 
                 Section {
@@ -89,6 +98,7 @@ struct ContentView: View {
             .onChange(of: lowCut) { _, value in audio.settings.lowCutEnabled = value }
             .onChange(of: noiseReduction) { _, value in audio.setNoiseReduction(value) }
             .onChange(of: speechCleanup) { _, value in audio.setSpeechCleanup(value) }
+            .onChange(of: bluetoothMic) { _, value in audio.setBluetoothMic(value) }
             .alert("Something went wrong", isPresented: Binding(
                 get: { audio.errorMessage != nil },
                 set: { if !$0 { audio.errorMessage = nil } }

@@ -35,6 +35,9 @@ final class AudioEngine: ObservableObject {
     @Published private(set) var noiseReductionEnabled = false
     /// DeepFilterNet3 speech enhancement from the open-source EfficientNoiseReduction package.
     @Published private(set) var speechCleanupEnabled = true
+    /// Bluetooth headphones: false = play through them in high quality (A2DP) and listen with the
+    /// iPhone mic; true = use the headphones' own mic (call-quality HFP, 16 kHz, so no AI cleanup).
+    @Published private(set) var bluetoothMicEnabled = false
     /// Why speech cleanup is not running, if it was asked for but could not start.
     @Published private(set) var speechCleanupProblem: String?
 
@@ -173,6 +176,24 @@ final class AudioEngine: ObservableObject {
         }
     }
 
+    @MainActor
+    func setBluetoothMic(_ enabled: Bool) {
+        guard enabled != bluetoothMicEnabled else { return }
+        bluetoothMicEnabled = enabled
+        selectedInputUID = nil
+        guard isRunning else { return }
+        engine.stop()
+        do {
+            try configureSession()
+            refreshRoute()
+            try startEngine()
+            refreshRoute()
+        } catch {
+            errorMessage = error.localizedDescription
+            stop()
+        }
+    }
+
     /// Opens Apple's Mic Mode picker (Standard, Voice Isolation, Wide Spectrum).
     /// Only offered while voice processing is on and the app is using the microphone.
     @MainActor
@@ -189,7 +210,7 @@ final class AudioEngine: ObservableObject {
         // With noise reduction on, voice chat mode lets Apple's voice processing do its work.
         try session.setCategory(.playAndRecord,
                                 mode: noiseReductionEnabled ? .voiceChat : .measurement,
-                                options: [])
+                                options: bluetoothMicEnabled ? [.allowBluetooth] : [.allowBluetoothA2DP])
         try session.setPreferredSampleRate(48_000)
         try session.setPreferredIOBufferDuration(preferredBufferDuration)
         try session.setActive(true)
@@ -215,8 +236,10 @@ final class AudioEngine: ObservableObject {
         let route = session.currentRoute
         if selectedInputUID == nil || !inputs.contains(where: { $0.uid == selectedInputUID }) {
             // Prefer a wired headset mic (EarPods) when one is plugged in.
-            let preferred = inputs.first(where: { $0.portType == .headsetMic || $0.portType == .usbAudio })
-                ?? route.inputs.first
+            let preferred = inputs.first(where: { port in
+                port.portType == .headsetMic || port.portType == .usbAudio
+                    || (bluetoothMicEnabled && port.portType == .bluetoothHFP)
+            }) ?? route.inputs.first
             selectedInputUID = preferred?.uid
         }
         let input = route.inputs.map(\.portName).joined(separator: ", ")
