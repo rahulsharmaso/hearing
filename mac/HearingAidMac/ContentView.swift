@@ -50,14 +50,6 @@ struct ContentView: View {
             Text("Hearing")
                 .font(Theme.sans(13, .semibold))
             Spacer()
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(cleaner.isRunning ? Theme.ink : Theme.faint)
-                    .frame(width: 6, height: 6)
-                Text(cleaner.isRunning ? "Live" : "Idle")
-                    .font(Theme.mono(11))
-                    .foregroundStyle(Theme.muted)
-            }
         }
         .padding(.top, 12)
     }
