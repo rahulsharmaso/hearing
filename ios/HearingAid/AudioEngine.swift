@@ -29,6 +29,9 @@ final class AudioEngine: ObservableObject {
     @Published private(set) var measuredLatencyMs: Double?
     @Published private(set) var isMeasuring = false
     @Published var errorMessage: String?
+    /// Apple's built-in voice processing: noise suppression plus echo cancellation, the same
+    /// processing FaceTime uses. Adds some delay. Also unlocks Mic Mode (Voice Isolation) in Control Center.
+    @Published private(set) var noiseReductionEnabled = true
 
     let settings = ProcessingSettings()
 
@@ -107,6 +110,11 @@ final class AudioEngine: ObservableObject {
     @MainActor
     func measureLatency() {
         guard isRunning, !isMeasuring else { return }
+        guard !noiseReductionEnabled else {
+            // Echo cancellation removes the beep before the app can hear it.
+            errorMessage = "Turn off Apple noise reduction to measure the delay. Its echo cancellation removes the test beep."
+            return
+        }
         isMeasuring = true
         measuredLatencyMs = nil
         let session = AVAudioSession.sharedInstance()
@@ -125,13 +133,39 @@ final class AudioEngine: ObservableObject {
         meter.requestMeasurement()
     }
 
+    @MainActor
+    func setNoiseReduction(_ enabled: Bool) {
+        guard enabled != noiseReductionEnabled else { return }
+        noiseReductionEnabled = enabled
+        guard isRunning else { return }
+        engine.stop()
+        do {
+            try configureSession()
+            try startEngine()
+            refreshRoute()
+        } catch {
+            errorMessage = error.localizedDescription
+            stop()
+        }
+    }
+
+    /// Opens Apple's Mic Mode picker (Standard, Voice Isolation, Wide Spectrum).
+    /// Only offered while voice processing is on and the app is using the microphone.
+    @MainActor
+    func showMicModePicker() {
+        AVCaptureDevice.showSystemUserInterface(.microphoneModes)
+    }
+
     // MARK: - Session and route
 
     private func configureSession() throws {
         let session = AVAudioSession.sharedInstance()
         // Measurement mode turns off Apple's voice processing and automatic gain, which add delay
         // and change the sound. Output goes to the wired earphones when they are plugged in.
-        try session.setCategory(.playAndRecord, mode: .measurement, options: [])
+        // With noise reduction on, voice chat mode lets Apple's voice processing do its work.
+        try session.setCategory(.playAndRecord,
+                                mode: noiseReductionEnabled ? .voiceChat : .measurement,
+                                options: [])
         try session.setPreferredSampleRate(48_000)
         try session.setPreferredIOBufferDuration(preferredBufferDuration)
         try session.setActive(true)
@@ -178,6 +212,15 @@ final class AudioEngine: ObservableObject {
         teardownNodes()
 
         let input = engine.inputNode
+        // Must be set while the engine is stopped, before reading the input format,
+        // because voice processing can change the format.
+        if input.isVoiceProcessingEnabled != noiseReductionEnabled {
+            try input.setVoiceProcessingEnabled(noiseReductionEnabled)
+        }
+        if noiseReductionEnabled {
+            // Automatic gain would raise background noise in quiet gaps; the app has its own gain.
+            input.isVoiceProcessingAGCEnabled = false
+        }
         let hardwareFormat = input.inputFormat(forBus: 0)
         guard hardwareFormat.sampleRate > 0, hardwareFormat.channelCount > 0 else {
             throw EngineError.noInput

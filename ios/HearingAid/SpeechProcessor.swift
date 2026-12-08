@@ -8,6 +8,8 @@ final class ProcessingSettings {
     /// High-shelf boost above about 2 kHz in dB, where most consonant detail lives.
     var trebleDB: Float = 6
     var muted = false
+    /// Cuts rumble below about 250 Hz (fans, air conditioning, traffic hum). Speech is mostly above it.
+    var lowCutEnabled = true
 }
 
 /// One step of audio processing, run on the real-time audio thread. Must not allocate or block.
@@ -23,6 +25,7 @@ protocol AudioProcessor: AnyObject {
 final class SpeechProcessor: AudioProcessor {
     let settings: ProcessingSettings
     private var shelf = Biquad()
+    private var lowCut = Biquad()
     private var sampleRate: Double = 48_000
     private var appliedTrebleDB: Float = .nan
     private var limiterGain: Float = 1
@@ -40,6 +43,8 @@ final class SpeechProcessor: AudioProcessor {
     func prepare(sampleRate: Double) {
         self.sampleRate = sampleRate
         shelf.reset()
+        lowCut.reset()
+        lowCut.setHighPass(frequency: 250, sampleRate: sampleRate)
         appliedTrebleDB = .nan
         limiterGain = 1
         // Recover from a gain reduction over roughly 100 ms.
@@ -53,9 +58,14 @@ final class SpeechProcessor: AudioProcessor {
             appliedTrebleDB = trebleDB
         }
         let gain = powf(10, settings.gainDB / 20)
+        let lowCutEnabled = settings.lowCutEnabled
 
         for i in 0..<count {
-            let x = shelf.process(samples[i]) * gain
+            var x = samples[i]
+            if lowCutEnabled {
+                x = lowCut.process(x)
+            }
+            x = shelf.process(x) * gain
             let peak = abs(x)
             if peak * limiterGain > ceiling {
                 limiterGain = ceiling / peak
@@ -95,6 +105,19 @@ struct Biquad {
         b2 = Float(nb2 / na0)
         a1 = Float(na1 / na0)
         a2 = Float(na2 / na0)
+    }
+
+    mutating func setHighPass(frequency: Double, sampleRate: Double, q: Double = 0.707) {
+        let w0 = 2 * Double.pi * frequency / sampleRate
+        let cosW0 = cos(w0)
+        let alpha = sin(w0) / (2 * q)
+
+        let na0 = 1 + alpha
+        b0 = Float(((1 + cosW0) / 2) / na0)
+        b1 = Float(-(1 + cosW0) / na0)
+        b2 = Float(((1 + cosW0) / 2) / na0)
+        a1 = Float((-2 * cosW0) / na0)
+        a2 = Float((1 - alpha) / na0)
     }
 
     mutating func process(_ x: Float) -> Float {

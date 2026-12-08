@@ -5,6 +5,8 @@ struct ContentView: View {
     @State private var gainDB: Float = 0
     @State private var trebleDB: Float = 6
     @State private var muted = false
+    @State private var lowCut = true
+    @State private var noiseReduction = true
 
     var body: some View {
         NavigationStack {
@@ -37,6 +39,18 @@ struct ContentView: View {
                         .foregroundStyle(.secondary)
                 }
 
+                Section {
+                    Toggle("Apple noise reduction", isOn: $noiseReduction)
+                    Toggle("Cut fan and hum rumble", isOn: $lowCut)
+                    if audio.noiseReductionEnabled && audio.isRunning {
+                        Button("Mic Mode (try Voice Isolation)") { audio.showMicModePicker() }
+                    }
+                } header: {
+                    Text("Noise")
+                } footer: {
+                    Text("Apple noise reduction is the processing FaceTime uses and adds a little delay. Voice Isolation is stronger but keeps the voice closest to the mic, so place the iPhone facing the person you're listening to.")
+                }
+
                 Section("Sound") {
                     LabeledSlider(title: "Gain", value: $gainDB, range: -10...30, unit: "dB")
                     LabeledSlider(title: "Treble boost", value: $trebleDB, range: 0...20, unit: "dB")
@@ -65,6 +79,8 @@ struct ContentView: View {
             .onChange(of: gainDB) { _, value in audio.settings.gainDB = value }
             .onChange(of: trebleDB) { _, value in audio.settings.trebleDB = value }
             .onChange(of: muted) { _, value in audio.settings.muted = value }
+            .onChange(of: lowCut) { _, value in audio.settings.lowCutEnabled = value }
+            .onChange(of: noiseReduction) { _, value in audio.setNoiseReduction(value) }
             .alert("Something went wrong", isPresented: Binding(
                 get: { audio.errorMessage != nil },
                 set: { if !$0 { audio.errorMessage = nil } }
