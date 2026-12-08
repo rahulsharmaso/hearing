@@ -1,5 +1,6 @@
 import AVFoundation
 import Combine
+import EfficientNoiseReduction
 
 /// Runs the live loop: microphone -> processing -> earphones, with as little delay as iOS allows.
 ///
@@ -31,7 +32,11 @@ final class AudioEngine: ObservableObject {
     @Published var errorMessage: String?
     /// Apple's built-in voice processing: noise suppression plus echo cancellation, the same
     /// processing FaceTime uses. Adds some delay. Also unlocks Mic Mode (Voice Isolation) in Control Center.
-    @Published private(set) var noiseReductionEnabled = true
+    @Published private(set) var noiseReductionEnabled = false
+    /// DeepFilterNet3 speech enhancement from the open-source EfficientNoiseReduction package.
+    @Published private(set) var speechCleanupEnabled = true
+    /// Why speech cleanup is not running, if it was asked for but could not start.
+    @Published private(set) var speechCleanupProblem: String?
 
     let settings = ProcessingSettings()
 
@@ -44,6 +49,8 @@ final class AudioEngine: ObservableObject {
     private var sinkNode: AVAudioSinkNode?
     private var sourceNode: AVAudioSourceNode?
     private var observers: [NSObjectProtocol] = []
+    private var deepFilterModel: DeepFilterNet3?
+    private var enhancer: RealtimeEnhancer?
 
     /// Ask iOS for 5 ms I/O buffers. It may round this to the nearest size the hardware supports.
     private let preferredBufferDuration: TimeInterval = 0.005
@@ -100,6 +107,8 @@ final class AudioEngine: ObservableObject {
     func stop() {
         engine.stop()
         teardownNodes()
+        enhancer?.stop()
+        enhancer = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         isRunning = false
         isMeasuring = false
@@ -120,7 +129,7 @@ final class AudioEngine: ObservableObject {
         let session = AVAudioSession.sharedInstance()
         // The live path adds about one I/O buffer (ring buffer hop) and the processor's own delay
         // on top of the hardware loop that the beep measures.
-        let softwareDelay = session.ioBufferDuration + processor.latency
+        let softwareDelay = session.ioBufferDuration + processor.latency + (enhancer?.latencySeconds ?? 0)
         meter.onResult = { [weak self] seconds in
             guard let self else { return }
             self.isMeasuring = false
@@ -141,6 +150,21 @@ final class AudioEngine: ObservableObject {
         engine.stop()
         do {
             try configureSession()
+            try startEngine()
+            refreshRoute()
+        } catch {
+            errorMessage = error.localizedDescription
+            stop()
+        }
+    }
+
+    @MainActor
+    func setSpeechCleanup(_ enabled: Bool) {
+        guard enabled != speechCleanupEnabled else { return }
+        speechCleanupEnabled = enabled
+        guard isRunning else { return }
+        engine.stop()
+        do {
             try startEngine()
             refreshRoute()
         } catch {
@@ -201,7 +225,7 @@ final class AudioEngine: ObservableObject {
 
         if isRunning {
             let seconds = session.inputLatency + session.outputLatency
-                + session.ioBufferDuration * 2 + processor.latency
+                + session.ioBufferDuration * 2 + processor.latency + (enhancer?.latencySeconds ?? 0)
             estimatedLatencyMs = seconds * 1_000
         }
     }
@@ -232,6 +256,23 @@ final class AudioEngine: ObservableObject {
             throw EngineError.badFormat
         }
 
+        enhancer?.stop()
+        enhancer = nil
+        speechCleanupProblem = nil
+        if speechCleanupEnabled {
+            if Int(sampleRate) == DeepFilterNet3.sampleRate {
+                if deepFilterModel == nil {
+                    deepFilterModel = try DeepFilterNet3()
+                }
+                if let model = deepFilterModel {
+                    // Runs the network on its own thread; the audio callbacks only copy samples.
+                    enhancer = RealtimeEnhancer(DeepFilterNet3Enhancer(model: model, chunkFrames: 1))
+                }
+            } else {
+                speechCleanupProblem = "Speech cleanup needs 48 kHz audio, but this microphone runs at \(Int(sampleRate)) Hz."
+            }
+        }
+
         processor.prepare(sampleRate: sampleRate)
         meter.reset(sampleRate: sampleRate)
         ring.reset()
@@ -246,6 +287,7 @@ final class AudioEngine: ObservableObject {
         let settings = self.settings
         let scratch = self.scratch
         let scratchCapacity = self.scratchCapacity
+        let enhancer = self.enhancer
 
         // Input side: uses the first channel only (the EarPods and iPhone mics are mono).
         let sink = AVAudioSinkNode { _, frameCount, bufferList in
@@ -253,6 +295,11 @@ final class AudioEngine: ObservableObject {
             guard let data = buffers[0].mData?.assumingMemoryBound(to: Float.self) else { return noErr }
             let total = Int(frameCount)
             meter.analyzeInput(data, count: total)
+            if let enhancer {
+                // DeepFilterNet path: hand raw audio to the enhancer; the output side reads it back.
+                enhancer.write(UnsafeBufferPointer(start: data, count: total))
+                return noErr
+            }
             var offset = 0
             while offset < total {
                 let n = min(scratchCapacity, total - offset)
@@ -274,6 +321,9 @@ final class AudioEngine: ObservableObject {
             } else if settings.muted {
                 out.update(repeating: 0, count: n)
                 ring.reset()
+            } else if let enhancer {
+                enhancer.read(into: UnsafeMutableBufferPointer(start: out, count: n))
+                processor.process(out, count: n)
             } else {
                 ring.discardOldest(keeping: maxBufferedFrames)
                 ring.read(into: out, count: n)

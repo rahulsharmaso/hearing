@@ -8,7 +8,13 @@ The first prototype is an iPhone app for Apple wired EarPods.
 
 ## Status
 
-Milestone 2 of the [plan](https://claude.ai/artifact/4XE1YUwgaHruHU7xLBpv7U): a live pass-through loop with gain, treble boost, a safety limiter and a delay meter. Speech enhancement (DeepFilterNet, with RNNoise as a fallback) comes next.
+Milestone 3 of the [plan](https://claude.ai/artifact/4XE1YUwgaHruHU7xLBpv7U): a live loop from the earphone mic to the earphones with:
+
+- **AI speech cleanup**: DeepFilterNet3 from the open-source [EfficientNoiseReduction](https://github.com/JacobLinCool/apple-efficient-noise-reduction) Swift package (MIT; weights MIT/Apache-2.0), on the CPU with Accelerate. About 40 ms of model delay plus 30 ms of compute margin. Needs 48 kHz input.
+- **Apple noise reduction**: iOS voice processing (as in FaceTime), with a shortcut to Mic Mode / Voice Isolation.
+- A low-cut filter for fan and hum rumble, treble boost, gain, a safety limiter and a delay meter.
+
+Xcode downloads the package the first time you open the project (File > Packages > Resolve Package Versions if it does not).
 
 ## Run it on your iPhone
 

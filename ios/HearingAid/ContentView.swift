@@ -6,7 +6,8 @@ struct ContentView: View {
     @State private var trebleDB: Float = 6
     @State private var muted = false
     @State private var lowCut = true
-    @State private var noiseReduction = true
+    @State private var noiseReduction = false
+    @State private var speechCleanup = true
 
     var body: some View {
         NavigationStack {
@@ -40,6 +41,12 @@ struct ContentView: View {
                 }
 
                 Section {
+                    Toggle("AI speech cleanup (DeepFilterNet)", isOn: $speechCleanup)
+                    if let problem = audio.speechCleanupProblem {
+                        Text(problem)
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    }
                     Toggle("Apple noise reduction", isOn: $noiseReduction)
                     Toggle("Cut fan and hum rumble", isOn: $lowCut)
                     if audio.noiseReductionEnabled && audio.isRunning {
@@ -48,7 +55,7 @@ struct ContentView: View {
                 } header: {
                     Text("Noise")
                 } footer: {
-                    Text("Apple noise reduction is the processing FaceTime uses and adds a little delay. Voice Isolation is stronger but keeps the voice closest to the mic, so place the iPhone facing the person you're listening to.")
+                    Text("AI speech cleanup removes background noise with the open-source DeepFilterNet3 model and adds about 70 ms of delay. Apple noise reduction is the processing FaceTime uses and adds a little delay. Voice Isolation is stronger but keeps the voice closest to the mic, so place the iPhone facing the person you're listening to.")
                 }
 
                 Section("Sound") {
@@ -81,6 +88,7 @@ struct ContentView: View {
             .onChange(of: muted) { _, value in audio.settings.muted = value }
             .onChange(of: lowCut) { _, value in audio.settings.lowCutEnabled = value }
             .onChange(of: noiseReduction) { _, value in audio.setNoiseReduction(value) }
+            .onChange(of: speechCleanup) { _, value in audio.setSpeechCleanup(value) }
             .alert("Something went wrong", isPresented: Binding(
                 get: { audio.errorMessage != nil },
                 set: { if !$0 { audio.errorMessage = nil } }
