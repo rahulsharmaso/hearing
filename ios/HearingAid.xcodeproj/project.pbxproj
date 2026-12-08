@@ -177,7 +177,7 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = "";
+				DEVELOPMENT_TEAM = LUPZA35DF4;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Hearing Aid";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Hearing Aid uses the microphone to pick up speech, clean it up and play it back in your earphones.";
@@ -202,7 +202,7 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = "";
+				DEVELOPMENT_TEAM = LUPZA35DF4;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Hearing Aid";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Hearing Aid uses the microphone to pick up speech, clean it up and play it back in your earphones.";
