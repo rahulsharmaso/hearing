@@ -17,6 +17,16 @@ Milestone 3 of the [plan](https://claude.ai/artifact/4XE1YUwgaHruHU7xLBpv7U): a 
 
 Xcode downloads the package the first time you open the project (File > Packages > Resolve Package Versions if it does not).
 
+## Mac app (recommended)
+
+`mac/HearingAidMac.xcodeproj` is a one-window Mac app: the MacBook microphone listens, DeepFilterNet3 removes background noise on the Mac's CPU, and the cleaned speech plays in your headphones. It builds on the open-source [EfficientNoiseReduction](https://github.com/JacobLinCool/apple-efficient-noise-reduction) package and its `noise-reduction live` command, which kept speech clear over a fan on full, a TV and a second phone in a test on 8 December 2026.
+
+1. Open `mac/HearingAidMac.xcodeproj` in Xcode and wait for the package to download.
+2. Choose **My Mac** as the run destination and press Run. Allow microphone access when asked.
+3. Pick **MacBook Air Microphone** as the microphone and your headphones as the output, then click **Start listening** (or press Space).
+
+The app picks its own mic and headphones, so you don't need to change System Settings. It converts the mic to 48 kHz, which Bluetooth headphones need. **Noise cleanup** switches between cleaned and raw sound for comparison. **Delay** trades smoothness for lip sync: Smooth (0.5 s) is the tested setting, and Fast (0.07 s) is the goal for conversation.
+
 ## Run it on your iPhone
 
 You need a Mac with Xcode 16 or later, an iPhone on iOS 17 or later, and Apple wired EarPods that fit the phone's port.
