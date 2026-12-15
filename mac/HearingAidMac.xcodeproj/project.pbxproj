@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		BB0000000000000000000010 /* EfficientNoiseReduction in Frameworks */ = {isa = PBXBuildFile; productRef = BB0000000000000000000011 /* EfficientNoiseReduction */; };
+		BB0000000000000000000013 /* HACore in Frameworks */ = {isa = PBXBuildFile; productRef = BB0000000000000000000015 /* HACore */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -28,6 +29,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				BB0000000000000000000010 /* EfficientNoiseReduction in Frameworks */,
+				BB0000000000000000000013 /* HACore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -71,6 +73,7 @@
 			name = HearingAidMac;
 			packageProductDependencies = (
 				BB0000000000000000000011 /* EfficientNoiseReduction */,
+				BB0000000000000000000015 /* HACore */,
 			);
 			productName = HearingAidMac;
 			productReference = BB0000000000000000000001 /* HearingAidMac.app */;
@@ -102,6 +105,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				BB0000000000000000000012 /* XCRemoteSwiftPackageReference "apple-efficient-noise-reduction" */,
+				BB0000000000000000000014 /* XCLocalSwiftPackageReference "../core" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = BB0000000000000000000005 /* Products */;
@@ -185,6 +189,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = "Hearing Aid";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Hearing Aid listens through the microphone, removes background noise and plays the speech in your headphones.";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Hearing Aid keeps a transcript of the last few minutes so it can repeat or summarize what was said.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -210,6 +215,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = "Hearing Aid";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Hearing Aid listens through the microphone, removes background noise and plays the speech in your headphones.";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Hearing Aid keeps a transcript of the last few minutes so it can repeat or summarize what was said.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -245,6 +251,13 @@
 		};
 /* End XCConfigurationList section */
 
+/* Begin XCLocalSwiftPackageReference section */
+		BB0000000000000000000014 /* XCLocalSwiftPackageReference "../core" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../core;
+		};
+/* End XCLocalSwiftPackageReference section */
+
 /* Begin XCRemoteSwiftPackageReference section */
 		BB0000000000000000000012 /* XCRemoteSwiftPackageReference "apple-efficient-noise-reduction" */ = {
 			isa = XCRemoteSwiftPackageReference;
@@ -261,6 +274,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = BB0000000000000000000012 /* XCRemoteSwiftPackageReference "apple-efficient-noise-reduction" */;
 			productName = EfficientNoiseReduction;
+		};
+		BB0000000000000000000015 /* HACore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = BB0000000000000000000014 /* XCLocalSwiftPackageReference "../core" */;
+			productName = HACore;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

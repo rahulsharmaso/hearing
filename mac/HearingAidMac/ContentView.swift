@@ -28,6 +28,7 @@ struct ContentView: View {
                 header
                 Segmented(cleanupOn: $cleaner.cleanupOn)
                 BoostRow(boostDB: $cleaner.boostDB)
+                ActionRow(enabled: cleaner.isRunning, run: cleaner.run)
                 Spacer(minLength: 0)
                 DeviceCard(cleaner: cleaner)
             }
@@ -54,9 +55,10 @@ struct ContentView: View {
             .padding(.top, 12)
     }
 
-    /// One quiet line under the dial; empty when idle.
+    /// One quiet line under the dial; empty when idle. Shows what Replay, Repeat or Summary is doing.
     private var meta: String {
         guard cleaner.isRunning else { return "" }
+        if let activity = cleaner.assistant.activity { return activity }
         if let ms = cleaner.delayMs { return "\(ms) ms" }
         return ""
     }
@@ -177,6 +179,38 @@ private struct BoostRow: View {
                 .foregroundStyle(Theme.muted)
                 .frame(width: 44, alignment: .trailing)
         }
+    }
+}
+
+/// Replay the last 10 seconds, repeat the last sentence, or summarize the last 2 minutes.
+/// Keys R, T and S; on headphones one, two or three presses.
+private struct ActionRow: View {
+    let enabled: Bool
+    let run: (Assistant.Action) -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            button("Replay", key: "r", .replay)
+            button("Repeat", key: "t", .repeatSentence)
+            button("Summary", key: "s", .summary)
+        }
+        .opacity(enabled ? 1 : 0.4)
+        .disabled(!enabled)
+    }
+
+    private func button(_ title: String, key: KeyEquivalent, _ action: Assistant.Action) -> some View {
+        Button { run(action) } label: {
+            Text(title)
+                .font(Theme.sans(12, .medium))
+                .foregroundStyle(Theme.ink)
+                .frame(maxWidth: .infinity)
+                .frame(height: 30)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.surface))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .keyboardShortcut(key, modifiers: [])
     }
 }
 
