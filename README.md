@@ -27,6 +27,20 @@ Xcode downloads the package the first time you open the project (File > Packages
 
 The app picks its own mic and headphones, so you don't need to change System Settings. It converts the mic to 48 kHz, which Bluetooth headphones need. **Clean / Raw** switches between cleaned and raw sound for comparison. Delay is automatic: it starts at about 0.07 s and steps up only if the sound breaks up.
 
+### Replay, Repeat and Summary
+
+- **Replay** (R, or one press on the headphones) plays the last 10 seconds again at 0.8x speed, pitch unchanged, with the live sound turned down. Press again to stop.
+- **Repeat** (T, or two presses) reads the last sentence aloud.
+- **Summary** (S, or three presses) sums up the last 2 minutes and speaks it once the room goes quiet.
+
+Repeat and Summary use a live transcript made with Apple's speech recognition, on the Mac where it supports your language (otherwise Apple's speech service). Summaries are made on the Mac with Apple Intelligence on macOS 26. On older macOS, you can add your own Anthropic API key in Settings (Command-comma), and only the transcript text is sent. Without either, Summary reads the last three sentences. Headphone presses work while the app is the one playing; another app playing music may take them.
+
+### The sound engine
+
+After DeepFilterNet3, the sound goes through the engine in `core/` (C, with its own tests: `cd core && make test`). It replaces the old hard clipping with a real volume limiter, so the output never goes above -6 dBFS whatever Boost is set to. It also keeps the last 40 seconds for Replay, and has per-ear, per-pitch hearing tuning ready for a hearing test. Its own noise reduction is off here, and it adds under 1 ms of delay. Build Release for the lowest delay.
+
+This app is not a medical device and is no substitute for an audiologist.
+
 ## Run it on your iPhone
 
 You need a Mac with Xcode 16 or later, an iPhone on iOS 17 or later, and Apple wired EarPods that fit the phone's port.

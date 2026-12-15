@@ -3,7 +3,8 @@ import Combine
 import CoreAudio
 import EfficientNoiseReduction
 
-/// Mic -> 48 kHz -> DeepFilterNet3 -> headphones, using the open-source EfficientNoiseReduction package.
+/// Mic -> 48 kHz -> DeepFilterNet3 -> HACore (volume limit, Boost, replay memory) -> headphones,
+/// using the open-source EfficientNoiseReduction package for the noise removal.
 ///
 /// Based on the package's own `noise-reduction live` command, which Rahul tested on this Mac:
 /// adds device selection, conversion to 48 kHz (Bluetooth headphones force 44.1 kHz),
@@ -29,8 +30,17 @@ final class LiveCleaner: ObservableObject {
     /// Values read by the audio thread. Plain stores are fine for this prototype.
     final class Controls {
         var cleanupOn = true
-        var gain: Float = 1
     }
+
+    /// Preallocated memory for the audio thread, which must not allocate.
+    final class Scratch {
+        static let capacity = 4_096
+        let voice = UnsafeMutablePointer<Float>.allocate(capacity: Scratch.capacity)
+        deinit { voice.deallocate() }
+    }
+
+    /// Live sound level while a spoken answer plays (about -12 dB).
+    static let voiceDuck: Float = 0.25
 
     /// Peak RMS levels written by the audio callbacks and drained by the UI at 30 Hz.
     final class Meters {
@@ -47,7 +57,7 @@ final class LiveCleaner: ObservableObject {
     @Published var inputID: AudioDeviceID? { didSet { restartIfRunning(oldValue != inputID) } }
     @Published var outputID: AudioDeviceID? { didSet { restartIfRunning(oldValue != outputID) } }
     @Published var cleanupOn = true { didSet { controls.cleanupOn = cleanupOn } }
-    @Published var boostDB: Double = 0 { didSet { controls.gain = Float(pow(10, boostDB / 20)) } }
+    @Published var boostDB: Double = 0 { didSet { hearing?.setBoost(boostDB) } }
     @Published private(set) var status = "Stopped"
     /// Room loudness at the input, 0...1.
     @Published private(set) var inputLevel: Float = 0
@@ -57,8 +67,14 @@ final class LiveCleaner: ObservableObject {
     @Published private(set) var delayMs: Int?
     @Published var errorMessage: String?
 
+    let assistant = Assistant()
+
     private let controls = Controls()
     private let meters = Meters()
+    private let scratch = Scratch()
+    /// The shared engine. Kept across restarts so Replay still has the last 40 seconds.
+    private var hearing: HearingEngine?
+    private var assistantChanges: AnyCancellable?
     private var meterTimer: Timer?
     private var capture: MicCapture?
     private var engine: AVAudioEngine?
@@ -74,6 +90,14 @@ final class LiveCleaner: ObservableObject {
 
     init() {
         refreshDevices()
+        // Let the window follow what the assistant is doing.
+        assistantChanges = assistant.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
+    }
+
+    /// Replay, Repeat or Summary. Does nothing while stopped.
+    func run(_ action: Assistant.Action) {
+        guard isRunning else { return }
+        assistant.run(action)
     }
 
     // MARK: - Devices
@@ -136,6 +160,7 @@ final class LiveCleaner: ObservableObject {
         engine = nil
         enhancer?.stop()
         enhancer = nil
+        assistant.stop()
         isRunning = false
         status = "Stopped"
     }
@@ -150,6 +175,8 @@ final class LiveCleaner: ObservableObject {
         do {
             try buildAndStart()
             isRunning = true
+            assistant.engine = hearing
+            assistant.start()
             startStatusTimer()
             startMeterTimer()
         } catch {
@@ -163,6 +190,13 @@ final class LiveCleaner: ObservableObject {
             model = try DeepFilterNet3()
         }
         guard let model else { return }
+        if hearing == nil { hearing = HearingEngine() }
+        guard let hearing else {
+            throw NSError(domain: "HearingAid", code: 5, userInfo: [
+                NSLocalizedDescriptionKey: "Could not start the sound engine.",
+            ])
+        }
+        hearing.setBoost(boostDB)
 
         // macOS gives one AVAudioEngine a single I/O unit for both directions, so a separate mic and
         // headphones can't be set on it (error -10851). Capture with our own input-only unit instead,
@@ -189,6 +223,9 @@ final class LiveCleaner: ObservableObject {
         let bypass = RingBuffer(capacity: Int(Self.modelRate))
         let controls = self.controls
         let meters = self.meters
+        let scratch = self.scratch
+        let transcriptFeed = assistant.transcript.feed
+        let voiceOutput = assistant.voice.output
 
         // Capture side: mix to mono, convert to 48 kHz, feed both the enhancer and the bypass path.
         // The tap runs on an AVAudioEngine worker thread, not the real-time thread, so converting here is fine.
@@ -226,9 +263,11 @@ final class LiveCleaner: ObservableObject {
             let count = Int(convertedBuffer.frameLength)
             enhancer.write(UnsafeBufferPointer(start: out, count: count))
             bypass.write(out, count: count)
+            transcriptFeed.write(out, count: count)
         }
 
-        // Playback side: cleaned speech (or the raw mic when cleanup is off), with the volume boost.
+        // Playback side: cleaned speech (or the raw mic when cleanup is off), plus any spoken answer,
+        // then HACore for Boost, the replay memory and the volume limit.
         let source = AVAudioSourceNode(format: modelFormat) { _, _, frameCount, bufferList in
             let buffers = UnsafeMutableAudioBufferListPointer(bufferList)
             guard let data = buffers[0].mData?.assumingMemoryBound(to: Float.self) else { return noErr }
@@ -239,10 +278,17 @@ final class LiveCleaner: ObservableObject {
                 bypass.discardOldest(keeping: n * 2)
                 bypass.read(into: data, count: n)
             }
-            let gain = controls.gain
-            for i in 0..<n {
-                data[i] = max(-1, min(1, data[i] * gain))
+            var done = 0
+            while done < n {
+                let m = min(Scratch.capacity, n - done)
+                if voiceOutput.read(into: scratch.voice, count: m) > 0 {
+                    for i in 0..<m {
+                        data[done + i] = data[done + i] * LiveCleaner.voiceDuck + scratch.voice[i]
+                    }
+                }
+                done += m
             }
+            hearing.process(data, count: n)
             meters.output = max(meters.output, LiveCleaner.rms(data, n))
             return noErr
         }
